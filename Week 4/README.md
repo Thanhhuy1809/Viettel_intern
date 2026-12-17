@@ -301,3 +301,53 @@ Nhiệm vụ W04 tập trung vào việc mở rộng khả năng mô phỏng ph�
 Intern A chịu trách nhiệm mô hình hóa và tích hợp thiết bị vào QEMU, trong khi Intern B phát triển firmware driver và kiểm thử chức năng.
 
 Thông qua quá trình phối hợp, mục tiêu cuối cùng là xây dựng thành công một hệ thống trong đó firmware bare-metal có thể giao tiếp với thiết bị ngoại vi tùy chỉnh thông qua MMIO trên môi trường mô phỏng QEMU RISC-V.
+
+---
+
+## 11. Trạng thái triển khai hiện tại và thông tin cho Intern B
+
+### 11.1. Phần Intern A đã triển khai
+
+Đã thêm mô hình `mydevice` dạng QEMU `SysBusDevice`, đăng ký cấu hình build và tích hợp thiết bị vào machine `virt` của RISC-V. QEMU đã build thành công với cấu hình hiện tại bằng `ninja -C build` (ngày 16/12/2026). Chưa chạy firmware bare-metal hoặc test chức năng MMIO end-to-end.
+
+Thiết bị được tạo tại base address `0x10020000`, kích thước vùng MMIO `0x1000` bytes. Device Tree khai báo node `/mydevice@10020000`, `compatible = "edu,mydevice"`, `reg` tương ứng; thiết bị hiện không dùng interrupt/IRQ.
+
+Các file triển khai trong source tree QEMU gồm:
+
+- `hw/misc/mydevice.c`: xử lý đọc/ghi MMIO và phép cộng.
+- `include/hw/misc/mydevice.h`: QOM type, register offsets, bit điều khiển/trạng thái và kích thước vùng MMIO.
+- `hw/misc/Kconfig`, `hw/misc/meson.build`: khai báo và đưa thiết bị vào build.
+- `hw/riscv/Kconfig`, `hw/riscv/virt.c`: bật thiết bị trên RISC-V virt, tạo thiết bị và khai báo Device Tree.
+
+### 11.2. Register map để viết driver
+
+| Offset | Tên | Quyền | Ý nghĩa |
+|---|---|---|---|
+| `0x00` | `REG_A` | Đọc/ghi | Toán hạng A, 32-bit |
+| `0x04` | `REG_B` | Đọc/ghi | Toán hạng B, 32-bit |
+| `0x08` | `REG_CTRL` | Đọc/ghi | Ghi bit `START` để chạy phép tính |
+| `0x0C` | `REG_STATUS` | Chỉ đọc | Bit `DONE` báo phép tính hoàn tất |
+| `0x10` | `REG_RESULT` | Chỉ đọc | Kết quả phép cộng 32-bit |
+
+Các hằng số hiện có: `MYDEVICE_CTRL_START = 1 << 0`, `MYDEVICE_STATUS_DONE = 1 << 0`. Ghi `START` làm thiết bị tính đồng bộ `REG_RESULT = REG_A + REG_B` và đặt `DONE`; chưa có độ trễ/busy state, IRQ, phép trừ/nhân/chia hay báo lỗi tràn số. Phép cộng đang lưu vào `uint32_t`, vì vậy driver nên xác nhận kết quả theo modulo 2^32 nếu thử giá trị gây tràn.
+
+Firmware nên truy cập bằng các lần đọc/ghi MMIO 32-bit little-endian tại `DEVICE_BASE + offset`. Chỉ truy cập đúng các offset trên và dùng kích thước 4 byte; truy cập sai kích thước/offset được ghi log guest error. `STATUS` và `RESULT` là read-only.
+
+### 11.3. Việc Intern B cần tiếp tục
+
+1. Tạo macro/driver cho base address và các offset/bit như bảng trên.
+2. Viết test cơ bản: khởi tạo A/B, ghi `START`, đọc `DONE`, đọc kết quả và đối chiếu với phép cộng 32-bit.
+3. Thêm ca biên: 0, số lớn, tràn unsigned 32-bit; thử đọc/ghi status/result và ghi nhận hành vi.
+4. Chạy firmware trên QEMU RISC-V virt có thiết bị, lưu log PASS/FAIL và lệnh chạy chính xác.
+5. Nếu muốn thay đổi register map hoặc ngữ nghĩa `START`/`DONE`, trao đổi với Intern A trước để đồng bộ device model và driver.
+
+### 11.4. Lệnh build và chạy gợi ý
+
+Trong bản source QEMU đã tích hợp thiết bị:
+
+```bash
+ninja -C build
+build/qemu-system-riscv64 -machine virt -nographic -kernel <firmware.elf>
+```
+
+Lệnh chạy trên chỉ là mẫu; thay `<firmware.elf>` bằng firmware đã build và bổ sung tùy chọn boot phù hợp. Cần lưu lại log chạy thực tế để xác nhận thiết bị được truy cập đúng. Build thành công chỉ xác nhận mã QEMU biên dịch được, chưa thay thế kiểm thử firmware.

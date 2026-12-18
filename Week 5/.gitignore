@@ -1,7 +1,0 @@
-build/
-__pycache__/
-*.py[cod]
-results/**/config.ini
-results/**/config.json
-results/**/citations.bib
-results/**/run.log
